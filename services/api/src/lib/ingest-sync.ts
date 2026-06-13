@@ -5,6 +5,7 @@
 
 import { query, queryOne } from '@knowledge-os-varun/db';
 import { detectSecrets, contentHash } from '@knowledge-os-varun/utils';
+import { env } from '@knowledge-os-varun/config';
 
 // Local chunking implementation to avoid cross-package imports outside rootDir
 function createChunks(text: string) {
@@ -117,10 +118,20 @@ export async function syncIngestRawText({
         const response = await ai.models.embedContent({
           model: env.gemini.embeddingModel,
           contents: chunk.content as string,
+          config: {
+            outputDimensionality: 768
+          }
         });
         
-        if (response.embeddings && response.embeddings.length > 0 && response.embeddings[0].values) {
-          const vector = response.embeddings[0].values;
+        const resAny = response as any;
+        let vector: number[] | undefined;
+        if (resAny.embedding && resAny.embedding.values) {
+          vector = resAny.embedding.values;
+        } else if (resAny.embeddings && resAny.embeddings.length > 0 && resAny.embeddings[0].values) {
+          vector = resAny.embeddings[0].values;
+        }
+
+        if (vector) {
           await query(`INSERT INTO embeddings (chunk_id, vector) VALUES ($1, $2::vector)`, [chunkId, `[${vector.join(',')}]`]);
           embeddingsCreated++;
         }

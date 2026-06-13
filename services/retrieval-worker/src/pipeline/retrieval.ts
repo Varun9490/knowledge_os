@@ -3,7 +3,7 @@
 // Full hybrid search → rerank → generate → cite
 // ============================================
 
-import type { RetrievalRequest, RetrievalResult, SearchResult, RankedResult, PipelineStep } from '@knowledge-os-varun/types';
+import type { RetrievalRequest, RetrievalResult, SearchResult, RankedResult, PipelineStep, TrustLevel } from '@knowledge-os-varun/types';
 import { vectorSearch, keywordSearch, queryOne, queryMany, query, cache } from '@knowledge-os-varun/db';
 import { computeHybridScore, reciprocalRankFusion, questionHash, normalizeQuestion, confidenceLabel } from '@knowledge-os-varun/utils';
 import { buildAnswerPrompt, buildRewritePrompt } from '@knowledge-os-varun/prompts';
@@ -70,7 +70,35 @@ export async function executeRetrievalPipeline(
   const allKeywordResults: Array<Record<string, unknown>>[] = [];
 
   for (const q of rewrites) {
-    // In production: generate embedding for q, then vectorSearch
+    if (env.gemini.apiKey) {
+      try {
+        const { GoogleGenAI } = await import('@google/genai');
+        const ai = new GoogleGenAI({ apiKey: env.gemini.apiKey });
+        const response = await ai.models.embedContent({
+          model: env.gemini.embeddingModel,
+          contents: q,
+          config: {
+            outputDimensionality: 768
+          }
+        });
+
+        const resAny = response as any;
+        let vector: number[] | undefined;
+        if (resAny.embedding && resAny.embedding.values) {
+          vector = resAny.embedding.values;
+        } else if (resAny.embeddings && resAny.embeddings.length > 0 && resAny.embeddings[0].values) {
+          vector = resAny.embeddings[0].values;
+        }
+
+        if (vector) {
+          const vResults = await vectorSearch(vector, request.max_results, request.workspace_id, request.scope);
+          allVectorResults.push(vResults);
+        }
+      } catch (err) {
+        console.error("[Retrieval] Vector search embedding generation failed:", err);
+      }
+    }
+
     const kResults = await keywordSearch(q, request.max_results, request.workspace_id, request.scope);
     allKeywordResults.push(kResults);
   }
@@ -78,18 +106,26 @@ export async function executeRetrievalPipeline(
   steps.push({
     name: 'hybrid_search',
     duration_ms: Date.now() - searchStart,
-    result_count: allKeywordResults.flat().length,
+    result_count: allKeywordResults.flat().length + allVectorResults.flat().length,
     metadata: {},
   });
 
-  // Step 4: Merge + dedup using Reciprocal Rank Fusion
+  // Step 4: Merge + dedup using Reciprocal Rank Fusion / scoring
   const mergeStart = Date.now();
-  const allResults = [...allKeywordResults.flat()];
+  const allResults = [...allKeywordResults.flat(), ...allVectorResults.flat()];
   const uniqueResults = new Map<string, Record<string, unknown>>();
   for (const r of allResults) {
     const key = r.chunk_id as string;
-    if (!uniqueResults.has(key)) {
-      uniqueResults.set(key, r);
+    const existing = uniqueResults.get(key);
+    if (!existing) {
+      uniqueResults.set(key, { ...r });
+    } else {
+      if (r.distance !== undefined) {
+        existing.distance = r.distance;
+      }
+      if (r.rank !== undefined) {
+        existing.rank = r.rank;
+      }
     }
   }
 
@@ -97,30 +133,39 @@ export async function executeRetrievalPipeline(
 
   // Step 5: Apply hybrid scoring and sort
   const rankStart = Date.now();
-  const ranked: RankedResult[] = Array.from(uniqueResults.values()).map((r) => ({
-    chunk_id: r.chunk_id as string,
-    document_id: r.document_id as string,
-    content: r.content as string,
-    score: (r.rank as number) ?? 0,
-    search_type: 'keyword' as const,
-    document_title: r.document_title as string,
-    source_type: r.source_type as string,
-    trust_level: (r.trust_level as number) ?? 3,
-    freshness_score: (r.freshness_score as number) ?? 1.0,
-    parent_chunk_id: r.parent_chunk_id as string | null,
-    metadata: {},
-    final_score: computeHybridScore(
-      0,
-      (r.rank as number) ?? 0,
-      (r.freshness_score as number) ?? 1.0,
-      (r.trust_level as number) ?? 3
-    ),
-    semantic_score: 0,
-    keyword_score: (r.rank as number) ?? 0,
-    freshness_weight: (r.freshness_score as number) ?? 1.0,
-    trust_weight: ((r.trust_level as number) ?? 3) / 5,
-    parent_context: null,
-  }));
+  const ranked: RankedResult[] = Array.from(uniqueResults.values()).map((r) => {
+    const distance = r.distance !== undefined ? (r.distance as number) : 1.0;
+    const semanticScore = Math.max(0, 1 - distance);
+    const keywordScore = r.rank !== undefined ? (r.rank as number) : 0.0;
+    const searchType = (r.distance !== undefined && r.rank !== undefined)
+      ? 'hybrid' as const
+      : (r.distance !== undefined ? 'vector' as const : 'keyword' as const);
+
+    return {
+      chunk_id: r.chunk_id as string,
+      document_id: r.document_id as string,
+      content: r.content as string,
+      score: semanticScore,
+      search_type: searchType,
+      document_title: r.document_title as string,
+      source_type: r.source_type as string,
+      trust_level: (r.trust_level as TrustLevel) ?? 3,
+      freshness_score: (r.freshness_score as number) ?? 1.0,
+      parent_chunk_id: r.parent_chunk_id as string | null,
+      metadata: {},
+      final_score: computeHybridScore(
+        semanticScore,
+        keywordScore,
+        (r.freshness_score as number) ?? 1.0,
+        (r.trust_level as number) ?? 3
+      ),
+      semantic_score: semanticScore,
+      keyword_score: keywordScore,
+      freshness_weight: (r.freshness_score as number) ?? 1.0,
+      trust_weight: ((r.trust_level as number) ?? 3) / 5,
+      parent_context: null,
+    };
+  });
 
   // Sort by final score, take top K
   ranked.sort((a, b) => b.final_score - a.final_score);

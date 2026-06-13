@@ -11,8 +11,13 @@ import { env } from '@knowledge-os-varun/config';
 export async function registerAskRoutes(server: FastifyInstance) {
   // Internal ask endpoint (used by Slack bot and admin UI)
   server.post('/api/ask', async (request, reply) => {
-    const { question, workspace_id, user_id, channel_id, scope = 'org' } =
-      request.body as Record<string, string>;
+    const {
+      question,
+      workspace_id = '00000000-0000-0000-0000-000000000000',
+      user_id = 'admin-user',
+      channel_id = 'admin-ui',
+      scope = 'org'
+    } = request.body as Record<string, string>;
 
     if (!question) {
       return reply.status(400).send({ success: false, error: 'Question is required' });
@@ -82,7 +87,7 @@ export async function registerAskRoutes(server: FastifyInstance) {
         workspace_id,
         user_id,
         channel_id,
-        scope,
+        scope: scope as any,
         max_results: env.retrieval.topK,
         include_sources: [],
         exclude_sources: [],

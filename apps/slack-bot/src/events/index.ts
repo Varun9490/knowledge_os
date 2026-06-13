@@ -14,9 +14,22 @@ export function registerEvents(app: App) {
 
     for (const file of event.files) {
       try {
-        const fileRes = await fetch(file.url_private_download, {
-          headers: { Authorization: `Bearer ${env.slack.botToken}` }
+        let fileRes = await fetch(file.url_private_download, {
+          headers: { Authorization: `Bearer ${env.slack.botToken}` },
+          redirect: 'manual'
         });
+
+        if (fileRes.status === 301 || fileRes.status === 302 || fileRes.status === 307 || fileRes.status === 308) {
+          const redirectUrl = fileRes.headers.get('location');
+          if (redirectUrl) {
+            fileRes = await fetch(redirectUrl);
+          }
+        }
+
+        if (!fileRes.ok) {
+          throw new Error(`Failed to download file from Slack: ${fileRes.status} ${fileRes.statusText}`);
+        }
+
         const buffer = await fileRes.arrayBuffer();
 
         const formData = new FormData();

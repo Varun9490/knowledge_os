@@ -14,6 +14,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  RefreshCw,
   Scale,
   Search,
   Settings,
@@ -22,6 +23,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { api } from "./lib/api";
 import Analytics from "./pages/Analytics";
 import AuditLogs from "./pages/AuditLogs";
 import Contradictions from "./pages/Contradictions";
@@ -107,11 +109,13 @@ function Sidebar({
   mobileOpen,
   onCloseMobile,
   onToggleCollapsed,
+  onQuickAsk,
 }: {
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
   onToggleCollapsed: () => void;
+  onQuickAsk: (question: string) => void;
 }) {
   const groupedNav = useMemo(
     () =>
@@ -200,7 +204,11 @@ function Sidebar({
               className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]"
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
-                  event.currentTarget.value = "";
+                  const val = event.currentTarget.value.trim();
+                  if (val) {
+                    onQuickAsk(val);
+                    event.currentTarget.value = "";
+                  }
                 }
               }}
             />
@@ -287,6 +295,38 @@ function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
+  // Quick Ask states
+  const [showQuickAsk, setShowQuickAsk] = useState(false);
+  const [quickAskQuery, setQuickAskQuery] = useState("");
+  const [quickAskLoading, setQuickAskLoading] = useState(false);
+  const [quickAskAnswer, setQuickAskAnswer] = useState("");
+  const [quickAskCitations, setQuickAskCitations] = useState<any[]>([]);
+  const [quickAskError, setQuickAskError] = useState("");
+
+  const handleQuickAsk = useCallback(async (question: string) => {
+    if (!question.trim()) return;
+    setQuickAskQuery(question);
+    setShowQuickAsk(true);
+    setQuickAskLoading(true);
+    setQuickAskAnswer("");
+    setQuickAskCitations([]);
+    setQuickAskError("");
+
+    try {
+      const res = await api.ask(question);
+      if (res.success && res.data) {
+        setQuickAskAnswer(res.data.answer || "No response generated.");
+        setQuickAskCitations(res.data.sources || []);
+      } else {
+        setQuickAskError(res.error || "Failed to retrieve an answer.");
+      }
+    } catch (err: any) {
+      setQuickAskError(err.message || "An unexpected error occurred.");
+    } finally {
+      setQuickAskLoading(false);
+    }
+  }, []);
+
   const openMobile = useCallback(() => setMobileOpen(true), []);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
@@ -305,6 +345,7 @@ function AppShell() {
         mobileOpen={mobileOpen}
         onCloseMobile={closeMobile}
         onToggleCollapsed={() => setSidebarCollapsed((value) => !value)}
+        onQuickAsk={handleQuickAsk}
       />
 
       {mobileOpen && (
@@ -338,6 +379,81 @@ function AppShell() {
           </Routes>
         </div>
       </main>
+
+      {/* Quick Ask Response Modal */}
+      {showQuickAsk && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-[rgba(23,33,43,0.6)] backdrop-blur-md anim-fade">
+          <div className="glass max-w-2xl w-full p-6 space-y-4 anim-scale-up max-h-[90vh] flex flex-col relative shadow-[0_20px_50px_rgba(0,0,0,0.3)]">
+            <button 
+              onClick={() => setShowQuickAsk(false)} 
+              className="absolute top-4 right-4 p-1.5 rounded-lg hover:bg-[rgba(255,255,255,0.05)] text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)] transition-colors"
+              aria-label="Close modal"
+            >
+              <X className="w-4.5 h-4.5" />
+            </button>
+
+            <div className="flex items-center gap-2 border-b border-[var(--color-border-subtle)] pb-3">
+              <Zap className="h-5 w-5 text-[var(--color-amber)]" />
+              <h3 className="text-lg font-extrabold text-[var(--color-text-primary)]">Quick Ask Response</h3>
+            </div>
+
+            <div className="text-xs text-[var(--color-text-muted)] font-bold">
+              Question: <span className="text-[var(--color-text-primary)] font-semibold">"{quickAskQuery}"</span>
+            </div>
+
+            <div className="flex-1 overflow-y-auto pr-1 space-y-4">
+              {quickAskLoading ? (
+                <div className="flex flex-col items-center justify-center py-12 space-y-3">
+                  <RefreshCw className="w-8 h-8 text-[var(--color-accent)] anim-spin" />
+                  <p className="text-xs text-[var(--color-text-muted)] font-medium">Querying Knowledge Base...</p>
+                </div>
+              ) : quickAskError ? (
+                <div className="bg-[rgba(239,68,68,0.1)] border border-[rgba(239,68,68,0.2)] rounded-xl p-4 text-sm text-red-400 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p>{quickAskError}</p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="glass-flat p-4 rounded-xl space-y-2">
+                    <p className="text-xs font-bold text-[var(--color-accent)] uppercase tracking-wider">Answer</p>
+                    <p className="text-[13px] text-[var(--color-text-primary)] leading-relaxed whitespace-pre-wrap">{quickAskAnswer}</p>
+                  </div>
+
+                  {quickAskCitations.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-[var(--color-text-muted)] uppercase tracking-wider">Sources & Citations</p>
+                      <div className="grid grid-cols-1 gap-2.5">
+                        {quickAskCitations.map((c: any, index: number) => (
+                          <div key={index} className="glass-flat p-3 rounded-lg border border-[var(--color-border-subtle)] space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-[var(--color-text-primary)] flex items-center gap-1.5">
+                                <FileText className="w-3.5 h-3.5 text-[var(--color-accent)]" />
+                                {c.document_title}
+                              </span>
+                              {c.source_type && (
+                                <span className="badge badge-neutral text-[9px] uppercase font-bold tracking-wider">{c.source_type}</span>
+                              )}
+                            </div>
+                            {c.excerpt && (
+                              <p className="text-xs text-[var(--color-text-secondary)] italic bg-[rgba(255,255,255,0.02)] p-2 rounded leading-normal">
+                                "{c.excerpt.slice(0, 250)}{c.excerpt.length > 250 ? '...' : ''}"
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="border-t border-[var(--color-border-subtle)] pt-3 flex justify-end">
+              <button onClick={() => setShowQuickAsk(false)} className="btn btn-ghost">Dismiss</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

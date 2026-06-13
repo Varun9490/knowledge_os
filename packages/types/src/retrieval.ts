@@ -29,7 +29,7 @@ export interface SearchResult {
   document_id: string;
   content: string;
   score: number;
-  search_type: 'vector' | 'keyword';
+  search_type: 'vector' | 'keyword' | 'hybrid';
   document_title: string;
   source_type: string;
   trust_level: TrustLevel;
