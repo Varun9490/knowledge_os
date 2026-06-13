@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.env
+.env.local
+*.log
+.DS_Store
+Thumbs.db
+coverage/
+.turbo/
+.env.example
+apps/slack-bot/test_say.ts
+packages/utils/__tests__/secrets.test.ts
+scratch_test_embed.js

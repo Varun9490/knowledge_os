@@ -1,0 +1,37 @@
+{
+  "name": "knowledge-os-varun",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Slack-native Knowledge Operating System — unified company memory with citations, permissions, and continuous sync",
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspaces --if-present",
+    "dev:api": "npm run dev -w services/api",
+    "dev:slack": "npm run dev -w apps/slack-bot",
+    "dev:admin": "npm run dev -w apps/admin-react",
+    "dev:ingestion": "npm run dev -w services/ingestion-worker",
+    "dev:retrieval": "npm run dev -w services/retrieval-worker",
+    "dev:insight": "npm run dev -w services/insight-worker",
+    "test": "npx vitest run",
+    "test:watch": "npx vitest --watch",
+    "test:unit": "npx vitest run packages/",
+    "test:api": "npx vitest run services/api",
+    "test:workers": "npx vitest run services/ingestion-worker services/insight-worker",
+    "test:coverage": "npx vitest run --coverage",
+    "lint": "npm run lint --workspaces --if-present",
+    "clean": "npm run clean --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "dotenv": "^17.4.2",
+    "pg": "^8.21.0",
+    "vitest": "^4.1.8"
+  }
+}
